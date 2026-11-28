@@ -136,6 +136,29 @@ silence."""
 NOISE_FLOOR: float = 0.02
 """Normalized band energy below this is treated as off."""
 
+PER_PIXEL_LOW_HZ: float = 80.0
+PER_PIXEL_HIGH_HZ: float = 8000.0
+"""Overall frequency span for equalizer.py's --per-pixel mode, divided
+log-spaced across every pixel (see audio.BandAnalyzer's ``bands`` param
+and equalizer.py's _log_spaced_bands()). PER_PIXEL_LOW_HZ is NOT
+BAND_CONFIG's own 20 Hz floor (that was the original guess, confirmed
+wrong live) - traced individual pixels against a real, bass-heavy track
+on real hardware and found a smooth gradient, not a sharp cutoff: a
+pixel's own dynamic range (max level minus min level over several
+seconds) grew from ~0.09 at 20 Hz up to ~0.93+ by ~95 Hz, with the real
+jump between roughly 80-95 Hz. Below that, a per-pixel band is narrow
+enough that it's mostly capturing room rumble/mic self-noise rather than
+anything beat-correlated, so those pixels barely move regardless of the
+music - "the low frequencies just stay on," reported live. Starting the
+sweep at 80 Hz instead both drops the worst-offending pixels entirely
+and gives the genuinely musical range (kick drums and up) more of the
+250 pixels to spread across."""
+PER_PIXEL_HUE_SPAN: float = 0.8
+"""How far around the hue wheel (0-1) --per-pixel mode's low-to-high
+frequency sweep travels - stops short of a full 1.0 (which would wrap
+back to red) so the highest-frequency pixel doesn't end up looking the
+same color as the lowest."""
+
 # --- talk.py: voice chat (push-to-talk speech -> Gemini -> ElevenLabs speech) ---
 
 GEMINI_MODEL: str = "gemini-3.5-flash-lite"

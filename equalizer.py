@@ -14,6 +14,7 @@ Run directly:
 from __future__ import annotations
 
 import argparse
+import colorsys
 import queue
 import sys
 import time
@@ -70,6 +71,83 @@ def build_frame(
     return frame.tobytes()
 
 
+def log_spaced_bands(count: int) -> dict[str, tuple[float, float]]:
+    """Divide [config.PER_PIXEL_LOW_HZ, config.PER_PIXEL_HIGH_HZ) into
+    ``count`` logarithmically-spaced bands, keyed by their pixel index as
+    a string ("0", "1", ...) - log spacing matches how musical/audible
+    energy is actually distributed (an octave is a doubling in frequency
+    regardless of where it starts), unlike a linear split, which would
+    leave most high-index pixels all starving for energy in a narrow
+    sliver of mostly-silent high treble.
+    """
+    edges = np.geomspace(config.PER_PIXEL_LOW_HZ, config.PER_PIXEL_HIGH_HZ, count + 1)
+    return {str(i): (float(edges[i]), float(edges[i + 1])) for i in range(count)}
+
+
+def pixel_hues(count: int) -> list[float]:
+    """Each pixel's own fixed hue (0-1), by its position in the low-to-high
+    frequency sweep - see config.PER_PIXEL_HUE_SPAN for why this doesn't
+    sweep the full hue wheel. Computed once at startup, since a pixel's
+    hue never changes - only its brightness (driven by that pixel's own
+    band's current level) does.
+    """
+    if count == 1:
+        return [0.0]
+    return [(i / (count - 1)) * config.PER_PIXEL_HUE_SPAN for i in range(count)]
+
+
+def build_frame_per_pixel(
+    layout: UnicornLayout,
+    levels: dict[str, float],
+    hues: list[float],
+    eye_open: bool,
+    mouth_open: bool,
+    brightness: float = 1.0,
+) -> bytes:
+    """Render one DDP payload for --per-pixel mode: every pixel colored by
+    its OWN fixed hue (see pixel_hues()) scaled by its OWN frequency
+    band's current level (0-1, see log_spaced_bands()) and by
+    ``brightness`` - the classic spectrum-analyzer look, applied across
+    the whole body at once rather than build_frame()'s one-color-per-
+    named-group scheme.
+
+    eye_open/mouth_open still pick which of the two physical shapes
+    (Open/Closed) is actually showing, same as build_frame() - but
+    unlike build_frame(), neither gets a special fixed color here; the
+    *inactive* shape's pixels are simply left dark (blanked below) so
+    they don't show through, and the *active* shape's pixels are just
+    more pixels in the sweep, not special-cased.
+    """
+    frame = np.zeros((layout.total_pixels, 3), dtype=np.uint8)
+
+    inactive_eye = "Closed Eye" if eye_open else "Open Eye"
+    inactive_mouth = "Closed Mouth" if mouth_open else "Open Mouth"
+    skip = {layout.node_to_pixel_index(n) for n in layout.groups[inactive_eye]}
+    skip |= {layout.node_to_pixel_index(n) for n in layout.groups[inactive_mouth]}
+
+    for i in range(layout.total_pixels):
+        if i in skip:
+            continue
+        value = min(levels[str(i)], 1.0) * brightness
+        r, g, b = colorsys.hsv_to_rgb(hues[i], 1.0, value)
+        frame[i] = (int(r * 255), int(g * 255), int(b * 255))
+
+    return frame.tobytes()
+
+
+def _vocal_gate_pixels(bands: dict[str, tuple[float, float]]) -> list[str]:
+    """Which --per-pixel band names (pixel indices, as strings) fall
+    within config.MOUTH_GATE_BANDS' own vocal-formant frequency range -
+    the per-pixel equivalent of run()'s named-band vocal_gate average,
+    using whichever band's midpoint lands inside that same range rather
+    than named bands that don't exist in --per-pixel mode. Computed once
+    at startup, same reasoning as pixel_hues().
+    """
+    low = min(config.BAND_CONFIG[name][0] for name in config.MOUTH_GATE_BANDS)
+    high = max(config.BAND_CONFIG[name][1] for name in config.MOUTH_GATE_BANDS)
+    return [name for name, (band_low, band_high) in bands.items() if low <= (band_low + band_high) / 2 < high]
+
+
 def run(
     device: str | None,
     controller_ip: str | None,
@@ -78,6 +156,7 @@ def run(
     use_official_colors: bool,
     dry_run: bool,
     pi: bool = False,
+    per_pixel: bool = False,
 ) -> None:
     """Capture audio and drive the lights (or print levels) until interrupted.
 
@@ -98,16 +177,35 @@ def run(
     involved here - this just swaps which microphone the equalizer reacts
     to, from "whatever this machine is playing" to "whatever's happening
     in the room, picked up by the Pi's own mic".
+
+    ``per_pixel``: an alternate equalizer mode - every individual pixel
+    gets its own frequency band (see log_spaced_bands()/pixel_hues()) and
+    a fixed hue by position, instead of build_frame()'s one-color-per-
+    named-body-part scheme. ``use_official_colors``/``band_config`` don't
+    apply in this mode (there's no notion of a "group's own color" left
+    to override) - everything else (brightness, mouth gate, eye blink)
+    still works the same way.
     """
     layout = load_layout()
     ip = controller_ip or layout.controller_ip
     band_config = config.official_band_config() if use_official_colors else config.BAND_CONFIG
     print(f"Groups: {', '.join(layout.groups)}")
     print(f"Total pixels: {layout.total_pixels}")
-    print(f"Colors: {'official show colors' if use_official_colors else 'hand-picked (config.BAND_CONFIG)'}")
+    if per_pixel:
+        print("Colors: --per-pixel spectrum sweep (one band + fixed hue per pixel)")
+    else:
+        print(f"Colors: {'official show colors' if use_official_colors else 'hand-picked (config.BAND_CONFIG)'}")
     print(f"Target: {ip} (DDP)" if not dry_run else "Dry run: not sending DDP packets")
 
-    analyzer = audio.BandAnalyzer()
+    hues: list[float] = []
+    vocal_gate_pixels: list[str] = []
+    if per_pixel:
+        bands = log_spaced_bands(layout.total_pixels)
+        hues = pixel_hues(layout.total_pixels)
+        vocal_gate_pixels = _vocal_gate_pixels(bands)
+        analyzer = audio.BandAnalyzer(bands=bands)
+    else:
+        analyzer = audio.BandAnalyzer()
     blink = BlinkState()
     mouth_open = False
     sender = None if dry_run else DDPSender(ip)
@@ -119,10 +217,14 @@ def run(
         # startup (waking an idle sink) can take a second or two (see
         # audio.py/README's Notes), and real band levels take a moment to
         # ramp up past NOISE_FLOOR even once audio is flowing.
-        initial_levels = {name: 1.0 for name in band_config}
-        sender.send_frame(
-            build_frame(layout, initial_levels, True, False, band_config, brightness)
-        )
+        if per_pixel:
+            initial_levels = {str(i): 1.0 for i in range(layout.total_pixels)}
+            sender.send_frame(build_frame_per_pixel(layout, initial_levels, hues, True, False, brightness))
+        else:
+            initial_levels = {name: 1.0 for name in band_config}
+            sender.send_frame(
+                build_frame(layout, initial_levels, True, False, band_config, brightness)
+            )
 
     capture_device = config.PI_MIC_DEVICE if pi else device
     backend = "alsa" if pi else "pulse"
@@ -145,12 +247,13 @@ def run(
                 # rarely decays back below the threshold between phrases.
                 # Hysteresis (two thresholds, not one) avoids flutter when
                 # the gate level hovers right at the line - see config.py's
-                # comments. Gated off MOUTH_GATE_BANDS (vocal formant range)
-                # rather than bass, so the mouth tracks singing, not the beat.
+                # comments. Gated off the vocal formant range rather than
+                # bass, so the mouth tracks singing, not the beat - either
+                # config.MOUTH_GATE_BANDS directly, or (--per-pixel) every
+                # pixel-band whose midpoint falls in that same range.
                 gate_levels = analyzer.gate_levels
-                vocal_gate = sum(gate_levels[name] for name in config.MOUTH_GATE_BANDS) / len(
-                    config.MOUTH_GATE_BANDS
-                )
+                gate_band_names = vocal_gate_pixels if per_pixel else config.MOUTH_GATE_BANDS
+                vocal_gate = sum(gate_levels[name] for name in gate_band_names) / len(gate_band_names)
                 if mouth_open:
                     mouth_open = vocal_gate > config.MOUTH_CLOSE_THRESHOLD
                 else:
@@ -161,15 +264,22 @@ def run(
                     next_send = now + frame_interval
                     eye_open = blink.is_open(now)
                     if dry_run:
-                        bars = " ".join(f"{name}:{levels[name]:.2f}" for name in levels)
                         eye = "open" if eye_open else "closed"
                         mouth = "open" if mouth_open else "closed"
-                        print(f"{bars} vocal_gate:{vocal_gate:.2f} eye:{eye} mouth:{mouth}", end="\r")
+                        if per_pixel:
+                            mean_level = sum(levels.values()) / len(levels)
+                            print(f"mean_level:{mean_level:.2f} vocal_gate:{vocal_gate:.2f} eye:{eye} mouth:{mouth}", end="\r")
+                        else:
+                            bars = " ".join(f"{name}:{levels[name]:.2f}" for name in levels)
+                            print(f"{bars} vocal_gate:{vocal_gate:.2f} eye:{eye} mouth:{mouth}", end="\r")
                     else:
                         assert sender is not None
-                        pixel_bytes = build_frame(
-                            layout, levels, eye_open, mouth_open, band_config, brightness
-                        )
+                        if per_pixel:
+                            pixel_bytes = build_frame_per_pixel(layout, levels, hues, eye_open, mouth_open, brightness)
+                        else:
+                            pixel_bytes = build_frame(
+                                layout, levels, eye_open, mouth_open, band_config, brightness
+                            )
                         sender.send_frame(pixel_bytes)
     except KeyboardInterrupt:
         pass
@@ -225,6 +335,14 @@ def main() -> None:
         action="store_true",
         help="Print band levels instead of sending DDP packets (no hardware needed).",
     )
+    parser.add_argument(
+        "--per-pixel",
+        action="store_true",
+        help="Alternate mode: every individual pixel gets its own frequency band and "
+        "a fixed hue by position (low-to-high frequency sweep), instead of one color "
+        "per named body part - the classic spectrum-analyzer look, across the whole "
+        "body at once. --official-colors has no effect in this mode.",
+    )
     args = parser.parse_args()
 
     if args.list_devices:
@@ -239,6 +357,7 @@ def main() -> None:
         brightness=max(0.0, min(1.0, args.brightness)),
         use_official_colors=args.official_colors,
         dry_run=args.dry_run,
+        per_pixel=args.per_pixel,
     )
 
 

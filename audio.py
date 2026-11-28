@@ -53,7 +53,7 @@ def _default_monitor_source() -> str:
 
 class BandAnalyzer:
     """Turns a stream of audio blocks into smoothed, normalized energy levels
-    for each named frequency band in config.BAND_CONFIG.
+    for each named frequency band.
 
     Tracks two parallel envelopes per band: ``levels`` (slow release, for
     driving a light's visible brightness) and ``gate_levels`` (fast release,
@@ -61,10 +61,24 @@ class BandAnalyzer:
     config.RELEASE and config.GATE_RELEASE.
     """
 
-    def __init__(self, sample_rate: int = config.SAMPLE_RATE) -> None:
-        """Initialize per-band smoothing/AGC state for the given sample rate."""
+    def __init__(
+        self,
+        sample_rate: int = config.SAMPLE_RATE,
+        bands: dict[str, tuple[float, float]] | None = None,
+    ) -> None:
+        """Initialize per-band smoothing/AGC state for the given sample rate.
+
+        ``bands`` maps a band's name to its own (low_hz, high_hz) range -
+        defaults to config.BAND_CONFIG's own 6 named body-part bands.
+        Pass a differently-shaped mapping (e.g. one band per pixel,
+        keyed by pixel index) for a different granularity entirely - see
+        equalizer.py's --per-pixel mode.
+        """
         self._sample_rate = sample_rate
-        self._band_names = list(config.BAND_CONFIG.keys())
+        if bands is None:
+            bands = {name: (low, high) for name, (low, high, _) in config.BAND_CONFIG.items()}
+        self._bands = bands
+        self._band_names = list(bands.keys())
         self._levels: dict[str, float] = {name: 0.0 for name in self._band_names}
         self._gate_levels: dict[str, float] = {name: 0.0 for name in self._band_names}
         self._agc_ceiling: dict[str, float] = {
@@ -92,9 +106,32 @@ class BandAnalyzer:
         freqs = np.fft.rfftfreq(len(samples), d=1.0 / self._sample_rate)
 
         for name in self._band_names:
-            low_hz, high_hz, _ = config.BAND_CONFIG[name]
+            low_hz, high_hz = self._bands[name]
             mask = (freqs >= low_hz) & (freqs < high_hz)
-            raw_energy = float(spectrum[mask].mean()) if mask.any() else 0.0
+            if mask.sum() >= 2:
+                raw_energy = float(spectrum[mask].mean())
+            else:
+                # A band narrower than one FFT bin (freqs are spaced
+                # sample_rate/len(samples) apart - ~46.9 Hz at this
+                # project's settings) would otherwise either read zero
+                # energy forever (an empty mask), or - if several
+                # neighboring narrow bands all round to the same single
+                # nearest bin - move in exact lockstep with each other,
+                # each capped well below the dynamic range a properly-
+                # matched band reaches. Confirmed to hit 150 of
+                # equalizer.py's --per-pixel mode's 250 log-spaced bands
+                # (its low/mid-frequency pixels are packed far closer
+                # together than 46.9 Hz apart down there) - with real
+                # continuous bass content, a whole cluster of pixels
+                # stuck at identical, muted values reads as "just
+                # staying on" rather than individually lively. Linearly
+                # interpolating between the two bins straddling the
+                # band's center - rather than snapping to one - gives
+                # every narrow band crowded into the same gap its own
+                # distinct value instead. Named bands are each wide
+                # enough in practice to never hit this.
+                center = (low_hz + high_hz) / 2
+                raw_energy = float(np.interp(center, freqs, spectrum))
 
             ceiling = self._agc_ceiling[name]
             ceiling = max(ceiling * config.AGC_DECAY, raw_energy, config.MIN_AGC_CEILING)

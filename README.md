@@ -173,6 +173,7 @@ Useful flags:
 - `--fps <n>` - pixel update rate (default from `config.FPS`).
 - `--brightness <0-1>` - overall power cap on top of each band's own level (defaults to a dim 0.3, matching `test_lights.py`'s safety default).
 - `--official-colors` - use the real show's own colors instead of the hand-picked ones - see [Official Show Colors](#official-show-colors).
+- `--per-pixel` - an alternate equalizer mode: every individual pixel gets its own frequency band (log-spaced across `config.PER_PIXEL_LOW_HZ`-`config.PER_PIXEL_HIGH_HZ`) and a fixed hue by position, instead of one color per named body part - the classic spectrum-analyzer look, swept across the whole body at once rather than six discrete group-sized chunks. `--official-colors` has no effect here (there's no per-group color to override). Verified live on both the laptop and the Pi against a real, bass-heavy track, with no meaningful performance difference from the normal mode despite the 250-vs-6-band analysis cost - see `audio.BandAnalyzer.process()` and `config.PER_PIXEL_LOW_HZ`'s own comments for two real bugs this surfaced (most low/mid-frequency pixels reading exactly zero forever; the lowest ~60 Hz being mostly room rumble rather than music) and how each was found and fixed.
 
 ### Verifying the Hardware/Wiring
 
