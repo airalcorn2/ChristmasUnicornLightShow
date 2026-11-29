@@ -84,32 +84,56 @@ def log_spaced_bands(count: int) -> dict[str, tuple[float, float]]:
     return {str(i): (float(edges[i]), float(edges[i + 1])) for i in range(count)}
 
 
-def pixel_hues(count: int) -> list[float]:
-    """Each pixel's own fixed hue (0-1), by its position in the low-to-high
-    frequency sweep - see config.PER_PIXEL_HUE_SPAN for why this doesn't
-    sweep the full hue wheel. Computed once at startup, since a pixel's
-    hue never changes - only its brightness (driven by that pixel's own
-    band's current level) does.
+def pixel_hue_colors(count: int) -> list[tuple[int, int, int]]:
+    """Each pixel's own fixed, full-brightness color (0-255 per channel), by
+    its position in the low-to-high frequency sweep - a hue-wheel sweep (see
+    config.PER_PIXEL_HUE_SPAN for why this doesn't cover the full wheel),
+    converted to RGB once up front so build_frame_per_pixel() can scale it
+    by level the same way for every color scheme (see pixel_gradient_colors()
+    for the other one). Computed once at startup, since a pixel's base color
+    never changes - only its brightness (driven by that pixel's own band's
+    current level) does.
     """
     if count == 1:
-        return [0.0]
-    return [(i / (count - 1)) * config.PER_PIXEL_HUE_SPAN for i in range(count)]
+        hues = [0.0]
+    else:
+        hues = [(i / (count - 1)) * config.PER_PIXEL_HUE_SPAN for i in range(count)]
+    rgb = [colorsys.hsv_to_rgb(hue, 1.0, 1.0) for hue in hues]
+    return [(int(r * 255), int(g * 255), int(b * 255)) for r, g, b in rgb]
+
+
+def pixel_gradient_colors(
+    count: int, low_color: tuple[int, int, int], high_color: tuple[int, int, int]
+) -> list[tuple[int, int, int]]:
+    """Each pixel's own fixed, full-brightness color (0-255 per channel), by
+    linearly interpolating each RGB channel between ``low_color`` (the
+    lowest-frequency pixel) and ``high_color`` (the highest), by position in
+    the sweep - an alternative to pixel_hue_colors()'s hue-wheel sweep, for
+    when the user wants to pick the two endpoint colors directly rather than
+    get whatever a hue sweep produces.
+    """
+    if count == 1:
+        return [low_color]
+    low = np.array(low_color, dtype=np.float64)
+    high = np.array(high_color, dtype=np.float64)
+    blended = [low + (high - low) * (i / (count - 1)) for i in range(count)]
+    return [(int(r), int(g), int(b)) for r, g, b in blended]
 
 
 def build_frame_per_pixel(
     layout: UnicornLayout,
     levels: dict[str, float],
-    hues: list[float],
+    base_colors: list[tuple[int, int, int]],
     eye_open: bool,
     mouth_open: bool,
     brightness: float = 1.0,
 ) -> bytes:
     """Render one DDP payload for --per-pixel mode: every pixel colored by
-    its OWN fixed hue (see pixel_hues()) scaled by its OWN frequency
-    band's current level (0-1, see log_spaced_bands()) and by
-    ``brightness`` - the classic spectrum-analyzer look, applied across
-    the whole body at once rather than build_frame()'s one-color-per-
-    named-group scheme.
+    its OWN fixed base color (see pixel_hue_colors()/pixel_gradient_colors())
+    scaled by its OWN frequency band's current level (0-1, see
+    log_spaced_bands()) and by ``brightness`` - the classic spectrum-analyzer
+    look, applied across the whole body at once rather than build_frame()'s
+    one-color-per-named-group scheme.
 
     eye_open/mouth_open still pick which of the two physical shapes
     (Open/Closed) is actually showing, same as build_frame() - but
@@ -151,8 +175,8 @@ def build_frame_per_pixel(
         if i in skip:
             continue
         value = min(levels[str(i)], 1.0) * brightness
-        r, g, b = colorsys.hsv_to_rgb(hues[i], 1.0, value)
-        frame[i] = (int(r * 255), int(g * 255), int(b * 255))
+        color = np.array(base_colors[i], dtype=np.float64) * value
+        frame[i] = color.astype(np.uint8)
 
     return frame.tobytes()
 
@@ -163,7 +187,7 @@ def _vocal_gate_pixels(bands: dict[str, tuple[float, float]]) -> list[str]:
     the per-pixel equivalent of run()'s named-band vocal_gate average,
     using whichever band's midpoint lands inside that same range rather
     than named bands that don't exist in --per-pixel mode. Computed once
-    at startup, same reasoning as pixel_hues().
+    at startup, same reasoning as pixel_hue_colors().
     """
     low = min(config.BAND_CONFIG[name][0] for name in config.MOUTH_GATE_BANDS)
     high = max(config.BAND_CONFIG[name][1] for name in config.MOUTH_GATE_BANDS)
@@ -179,6 +203,8 @@ def run(
     dry_run: bool,
     pi: bool = False,
     per_pixel: bool = False,
+    low_color: tuple[int, int, int] | None = None,
+    high_color: tuple[int, int, int] | None = None,
 ) -> None:
     """Capture audio and drive the lights (or print levels) until interrupted.
 
@@ -201,12 +227,15 @@ def run(
     in the room, picked up by the Pi's own mic".
 
     ``per_pixel``: an alternate equalizer mode - every individual pixel
-    gets its own frequency band (see log_spaced_bands()/pixel_hues()) and
-    a fixed hue by position, instead of build_frame()'s one-color-per-
-    named-body-part scheme. ``use_official_colors``/``band_config`` don't
-    apply in this mode (there's no notion of a "group's own color" left
-    to override) - everything else (brightness, mouth gate, eye blink)
-    still works the same way.
+    gets its own frequency band (see log_spaced_bands()) and a fixed base
+    color by position, instead of build_frame()'s one-color-per-named-
+    body-part scheme. ``use_official_colors``/``band_config`` don't apply
+    in this mode (there's no notion of a "group's own color" left to
+    override) - everything else (brightness, mouth gate, eye blink) still
+    works the same way. ``low_color``/``high_color``, if both given, pick
+    the two endpoint RGB colors for a straight linear gradient across the
+    sweep (see pixel_gradient_colors()) instead of the default hue-wheel
+    sweep (pixel_hue_colors()).
     """
     layout = load_layout()
     ip = controller_ip or layout.controller_ip
@@ -214,16 +243,22 @@ def run(
     print(f"Groups: {', '.join(layout.groups)}")
     print(f"Total pixels: {layout.total_pixels}")
     if per_pixel:
-        print("Colors: --per-pixel spectrum sweep (one band + fixed hue per pixel)")
+        if (low_color is not None) and (high_color is not None):
+            print(f"Colors: --per-pixel linear gradient {low_color} -> {high_color}")
+        else:
+            print("Colors: --per-pixel spectrum sweep (one band + fixed hue per pixel)")
     else:
         print(f"Colors: {'official show colors' if use_official_colors else 'hand-picked (config.BAND_CONFIG)'}")
     print(f"Target: {ip} (DDP)" if not dry_run else "Dry run: not sending DDP packets")
 
-    hues: list[float] = []
+    base_colors: list[tuple[int, int, int]] = []
     vocal_gate_pixels: list[str] = []
     if per_pixel:
         bands = log_spaced_bands(layout.total_pixels)
-        hues = pixel_hues(layout.total_pixels)
+        if (low_color is not None) and (high_color is not None):
+            base_colors = pixel_gradient_colors(layout.total_pixels, low_color, high_color)
+        else:
+            base_colors = pixel_hue_colors(layout.total_pixels)
         vocal_gate_pixels = _vocal_gate_pixels(bands)
         analyzer = audio.BandAnalyzer(bands=bands)
     else:
@@ -241,7 +276,7 @@ def run(
         # ramp up past NOISE_FLOOR even once audio is flowing.
         if per_pixel:
             initial_levels = {str(i): 1.0 for i in range(layout.total_pixels)}
-            sender.send_frame(build_frame_per_pixel(layout, initial_levels, hues, True, False, brightness))
+            sender.send_frame(build_frame_per_pixel(layout, initial_levels, base_colors, True, False, brightness))
         else:
             initial_levels = {name: 1.0 for name in band_config}
             sender.send_frame(
@@ -297,7 +332,7 @@ def run(
                     else:
                         assert sender is not None
                         if per_pixel:
-                            pixel_bytes = build_frame_per_pixel(layout, levels, hues, eye_open, mouth_open, brightness)
+                            pixel_bytes = build_frame_per_pixel(layout, levels, base_colors, eye_open, mouth_open, brightness)
                         else:
                             pixel_bytes = build_frame(
                                 layout, levels, eye_open, mouth_open, band_config, brightness
@@ -308,6 +343,20 @@ def run(
     finally:
         if sender is not None:
             sender.close()
+
+
+def _parse_color(text: str) -> tuple[int, int, int]:
+    """Parse a CLI color argument, e.g., ``"ff0000"`` or ``"255,0,0"`` - same
+    accepted forms as test_lights.py's own ``parse_color()``.
+    """
+    text = text.strip().lstrip("#")
+    if "," in text:
+        parts = [int(p) for p in text.split(",")]
+    else:
+        parts = [int(text[i : i + 2], 16) for i in (0, 2, 4)]
+    if (len(parts) != 3) or (any(not 0 <= p <= 255 for p in parts)):
+        raise argparse.ArgumentTypeError(f"invalid color: {text!r} (use e.g., 'ff0000' or '255,0,0')")
+    return (parts[0], parts[1], parts[2])
 
 
 def main() -> None:
@@ -365,11 +414,28 @@ def main() -> None:
         "per named body part - the classic spectrum-analyzer look, across the whole "
         "body at once. --official-colors has no effect in this mode.",
     )
+    parser.add_argument(
+        "--low-color",
+        type=_parse_color,
+        default=None,
+        help="--per-pixel only: lowest-frequency pixel's color, e.g., 'ff0000' or "
+        "'255,0,0'. Requires --high-color too; together they replace the default "
+        "hue-wheel sweep with a straight linear gradient between the two.",
+    )
+    parser.add_argument(
+        "--high-color",
+        type=_parse_color,
+        default=None,
+        help="--per-pixel only: highest-frequency pixel's color - see --low-color.",
+    )
     args = parser.parse_args()
 
     if args.list_devices:
         audio.list_devices(pi=args.pi)
         return
+
+    if (args.low_color is None) != (args.high_color is None):
+        parser.error("--low-color and --high-color must be given together.")
 
     run(
         device=args.device,
@@ -380,6 +446,8 @@ def main() -> None:
         use_official_colors=args.official_colors,
         dry_run=args.dry_run,
         per_pixel=args.per_pixel,
+        low_color=args.low_color,
+        high_color=args.high_color,
     )
 
 
