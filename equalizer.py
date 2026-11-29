@@ -117,13 +117,35 @@ def build_frame_per_pixel(
     *inactive* shape's pixels are simply left dark (blanked below) so
     they don't show through, and the *active* shape's pixels are just
     more pixels in the sweep, not special-cased.
+
+    A handful of nodes are deliberately members of BOTH Open Eye and
+    Closed Eye (per layout.FACE_INFO_GROUPS' own docstring: "a blink
+    lights a subset of the open eye's own pixels, not a disjoint set") -
+    blanking "every node in the inactive group" without first excluding
+    whichever of those are ALSO in the active group would blank them
+    unconditionally, every frame, regardless of eye_open - confirmed
+    live: those are the exact pixels that never lit up either open or
+    closed. Same reasoning applies to the mouth, even though Open/Closed
+    Mouth don't currently share any nodes in practice.
     """
     frame = np.zeros((layout.total_pixels, 3), dtype=np.uint8)
 
+    eye_group = "Open Eye" if eye_open else "Closed Eye"
     inactive_eye = "Closed Eye" if eye_open else "Open Eye"
+    mouth_group = "Open Mouth" if mouth_open else "Closed Mouth"
     inactive_mouth = "Closed Mouth" if mouth_open else "Open Mouth"
-    skip = {layout.node_to_pixel_index(n) for n in layout.groups[inactive_eye]}
-    skip |= {layout.node_to_pixel_index(n) for n in layout.groups[inactive_mouth]}
+    active_eye_nodes = set(layout.groups[eye_group])
+    active_mouth_nodes = set(layout.groups[mouth_group])
+    skip = {
+        layout.node_to_pixel_index(n)
+        for n in layout.groups[inactive_eye]
+        if n not in active_eye_nodes
+    }
+    skip |= {
+        layout.node_to_pixel_index(n)
+        for n in layout.groups[inactive_mouth]
+        if n not in active_mouth_nodes
+    }
 
     for i in range(layout.total_pixels):
         if i in skip:
