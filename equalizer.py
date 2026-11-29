@@ -106,17 +106,28 @@ def pixel_gradient_colors(
     count: int, low_color: tuple[int, int, int], high_color: tuple[int, int, int]
 ) -> list[tuple[int, int, int]]:
     """Each pixel's own fixed, full-brightness color (0-255 per channel), by
-    linearly interpolating each RGB channel between ``low_color`` (the
-    lowest-frequency pixel) and ``high_color`` (the highest), by position in
-    the sweep - an alternative to pixel_hue_colors()'s hue-wheel sweep, for
-    when the user wants to pick the two endpoint colors directly rather than
-    get whatever a hue sweep produces.
+    linearly interpolating each RGB channel from ``low_color`` (the
+    lowest-frequency pixel) through white at the midpoint to ``high_color``
+    (the highest), by position in the sweep - an alternative to
+    pixel_hue_colors()'s hue-wheel sweep, for when the user wants to pick the
+    two endpoint colors directly rather than get whatever a hue sweep
+    produces. The white midpoint keeps the two halves visually distinct
+    rather than a flat low-to-high blend, which would otherwise pass
+    through a muddy, desaturated mix of the two colors right in the middle
+    of the body.
     """
     if count == 1:
         return [low_color]
     low = np.array(low_color, dtype=np.float64)
+    white = np.array((255, 255, 255), dtype=np.float64)
     high = np.array(high_color, dtype=np.float64)
-    blended = [low + (high - low) * (i / (count - 1)) for i in range(count)]
+    blended = []
+    for i in range(count):
+        t = i / (count - 1)
+        if t <= 0.5:
+            blended.append(low + (white - low) * (t / 0.5))
+        else:
+            blended.append(white + (high - white) * ((t - 0.5) / 0.5))
     return [(int(r), int(g), int(b)) for r, g, b in blended]
 
 
@@ -233,9 +244,9 @@ def run(
     in this mode (there's no notion of a "group's own color" left to
     override) - everything else (brightness, mouth gate, eye blink) still
     works the same way. ``low_color``/``high_color``, if both given, pick
-    the two endpoint RGB colors for a straight linear gradient across the
-    sweep (see pixel_gradient_colors()) instead of the default hue-wheel
-    sweep (pixel_hue_colors()).
+    the two endpoint RGB colors for a linear gradient across the sweep,
+    through white at the midpoint (see pixel_gradient_colors()), instead
+    of the default hue-wheel sweep (pixel_hue_colors()).
     """
     layout = load_layout()
     ip = controller_ip or layout.controller_ip
@@ -244,7 +255,7 @@ def run(
     print(f"Total pixels: {layout.total_pixels}")
     if per_pixel:
         if (low_color is not None) and (high_color is not None):
-            print(f"Colors: --per-pixel linear gradient {low_color} -> {high_color}")
+            print(f"Colors: --per-pixel linear gradient {low_color} -> white -> {high_color}")
         else:
             print("Colors: --per-pixel spectrum sweep (one band + fixed hue per pixel)")
     else:
@@ -420,7 +431,8 @@ def main() -> None:
         default=None,
         help="--per-pixel only: lowest-frequency pixel's color, e.g., 'ff0000' or "
         "'255,0,0'. Requires --high-color too; together they replace the default "
-        "hue-wheel sweep with a straight linear gradient between the two.",
+        "hue-wheel sweep with a linear gradient between the two, through white at "
+        "the midpoint.",
     )
     parser.add_argument(
         "--high-color",
