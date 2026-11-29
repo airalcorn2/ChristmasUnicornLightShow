@@ -106,28 +106,34 @@ def pixel_gradient_colors(
     count: int, low_color: tuple[int, int, int], high_color: tuple[int, int, int]
 ) -> list[tuple[int, int, int]]:
     """Each pixel's own fixed, full-brightness color (0-255 per channel), by
-    linearly interpolating each RGB channel from ``low_color`` (the
-    lowest-frequency pixel) through white at the midpoint to ``high_color``
-    (the highest), by position in the sweep - an alternative to
-    pixel_hue_colors()'s hue-wheel sweep, for when the user wants to pick the
-    two endpoint colors directly rather than get whatever a hue sweep
-    produces. The white midpoint keeps the two halves visually distinct
-    rather than a flat low-to-high blend, which would otherwise pass
-    through a muddy, desaturated mix of the two colors right in the middle
-    of the body.
+    interpolating each RGB channel from ``low_color`` (the lowest-frequency
+    pixel) through white at the midpoint to ``high_color`` (the highest), by
+    position in the sweep - an alternative to pixel_hue_colors()'s hue-wheel
+    sweep, for when the user wants to pick the two endpoint colors directly
+    rather than get whatever a hue sweep produces. The white midpoint keeps
+    the two halves visually distinct rather than a flat low-to-high blend,
+    which would otherwise pass through a muddy, desaturated mix of the two
+    colors right in the middle of the body.
+
+    Each half's blend is shaped by config.PER_PIXEL_GRADIENT_SHARPNESS (see
+    its own comments) rather than interpolated linearly in ``t`` - a plain
+    linear blend spends a large fraction of each half pale/washed-out well
+    before reaching white, which reads as "too many pixels are whitish"
+    rather than a crisp two-color gradient with a brief white seam.
     """
     if count == 1:
         return [low_color]
     low = np.array(low_color, dtype=np.float64)
     white = np.array((255, 255, 255), dtype=np.float64)
     high = np.array(high_color, dtype=np.float64)
+    power = config.PER_PIXEL_GRADIENT_SHARPNESS
     blended = []
     for i in range(count):
         t = i / (count - 1)
         if t <= 0.5:
-            blended.append(low + (white - low) * (t / 0.5))
+            blended.append(low + (white - low) * (t / 0.5) ** power)
         else:
-            blended.append(white + (high - white) * ((t - 0.5) / 0.5))
+            blended.append(white + (high - white) * ((t - 0.5) / 0.5) ** (1.0 / power))
     return [(int(r), int(g), int(b)) for r, g, b in blended]
 
 

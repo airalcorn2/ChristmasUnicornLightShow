@@ -159,6 +159,20 @@ frequency sweep travels - stops short of a full 1.0 (which would wrap
 back to red) so the highest-frequency pixel doesn't end up looking the
 same color as the lowest."""
 
+PER_PIXEL_GRADIENT_SHARPNESS: float = 3.0
+"""Shapes how quickly --per-pixel mode's --low-color/--high-color gradient
+(equalizer.pixel_gradient_colors()) approaches white at its midpoint. 1.0 is
+a flat linear RGB blend, which spends a large fraction of each half pale
+and washed-out (low saturation) well before actually reaching white -
+confirmed live: with 250 pixels, 62 (~25%) came out visibly whitish at
+1.0, measured as max/min RGB channel ratio implying under 0.25 saturation.
+Raising the exponent (>1.0) concentrates the white transition into a
+narrower band right at the midpoint instead, holding each half's own
+color saturated for longer - 3.0 drops the same whitish count to 13
+(~5%), while still leaving a visible white transition rather than a hard
+cut. See pixel_gradient_colors()'s own comments for how the exponent is
+applied."""
+
 # --- talk.py: voice chat (push-to-talk speech -> Gemini -> ElevenLabs speech) ---
 
 GEMINI_MODEL: str = "gemini-3.5-flash-lite"
