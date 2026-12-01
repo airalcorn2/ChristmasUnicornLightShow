@@ -222,6 +222,7 @@ def run(
     per_pixel: bool = False,
     low_color: tuple[int, int, int] | None = None,
     high_color: tuple[int, int, int] | None = None,
+    static: bool = False,
 ) -> None:
     """Capture audio and drive the lights (or print levels) until interrupted.
 
@@ -253,6 +254,12 @@ def run(
     the two endpoint RGB colors for a linear gradient across the sweep,
     through white at the midpoint (see pixel_gradient_colors()), instead
     of the default hue-wheel sweep (pixel_hue_colors()).
+
+    ``static``: skip audio capture entirely and just hold every band/pixel
+    at full brightness forever (the eye still blinks) - for lighting the
+    prop up as a plain decoration (e.g., with ``use_official_colors``) with
+    no microphone/audio source needed at all, rather than an audio-reactive
+    display that goes dark without music playing.
     """
     layout = load_layout()
     ip = controller_ip or layout.controller_ip
@@ -299,6 +306,40 @@ def run(
             sender.send_frame(
                 build_frame(layout, initial_levels, True, False, band_config, brightness)
             )
+
+    if static:
+        # No audio capture at all - just hold every band/pixel at its own
+        # full-brightness color (the above initial frame) forever, with the
+        # eye still blinking naturally, rather than modulating by live
+        # audio levels. Lets the prop sit lit as a plain decoration (no mic
+        # needed) instead of only lighting up while music happens to be
+        # playing - see run()'s own ``static`` docstring.
+        print("Static mode: holding every band/pixel at full brightness, no audio capture.")
+        levels = (
+            {str(i): 1.0 for i in range(layout.total_pixels)}
+            if per_pixel
+            else {name: 1.0 for name in band_config}
+        )
+        try:
+            while True:
+                now = time.monotonic()
+                eye_open = blink.is_open(now)
+                if per_pixel:
+                    frame_bytes = build_frame_per_pixel(layout, levels, base_colors, eye_open, False, brightness)
+                else:
+                    frame_bytes = build_frame(layout, levels, eye_open, False, band_config, brightness)
+                if dry_run:
+                    print(f"eye:{'open' if eye_open else 'closed'}", end="\r")
+                else:
+                    assert sender is not None
+                    sender.send_frame(frame_bytes)
+                time.sleep(frame_interval)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if sender is not None:
+                sender.close()
+        return
 
     capture_device = config.PI_MIC_DEVICE if pi else device
     backend = "alsa" if pi else "pulse"
@@ -424,6 +465,13 @@ def main() -> None:
         help="Print band levels instead of sending DDP packets (no hardware needed).",
     )
     parser.add_argument(
+        "--static",
+        action="store_true",
+        help="Just turn the whole unicorn on and hold it at full brightness, no microphone/audio "
+        "needed - the eye still blinks, but nothing reacts to music. Combine with "
+        "--official-colors for a plain always-on decoration display.",
+    )
+    parser.add_argument(
         "--per-pixel",
         action="store_true",
         help="Alternate mode: every individual pixel gets its own frequency band and "
@@ -466,6 +514,7 @@ def main() -> None:
         per_pixel=args.per_pixel,
         low_color=args.low_color,
         high_color=args.high_color,
+        static=args.static,
     )
 
 
