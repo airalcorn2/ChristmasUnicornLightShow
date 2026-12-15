@@ -7,8 +7,18 @@ python-dotenv
 aiohttp
 qrcode
 
-# talk.py's --pi mode also needs pygame (for gamepad.py), but NOT via pip here -
-# install it system-wide with `sudo apt install python3-pygame` (pulls in SDL2,
-# pre-built - compiling it from source via pip on a Pi is slow and unnecessary)
-# and create this project's venv with `--system-site-packages` so it can see
-# that apt copy. Same convention cauldron uses on this same device.
+# talk.py's gamepad trigger (--pi, or --gamepad on a laptop) needs pygame (for
+# gamepad.py).
+#
+# On a laptop: `pip install pygame-ce` into this venv - NOT plain `pygame`,
+# which has no prebuilt wheel yet for newer Python versions (confirmed on
+# Python 3.14) and falls back to compiling from source, which then needs
+# several SDL2 dev packages that likely aren't installed. `pygame-ce` (the
+# actively-maintained community fork) ships a prebuilt wheel and is a drop-in
+# replacement - gamepad.py's own `import pygame` works unchanged either way.
+#
+# On the Pi specifically: install it system-wide instead with
+# `sudo apt install python3-pygame` (pulls in SDL2, pre-built - compiling it
+# from source via pip on a Pi is slow and unnecessary) and create that
+# machine's venv with `--system-site-packages` so it can see the apt copy -
+# same convention cauldron uses on this same device.

@@ -158,16 +158,18 @@ def record_until_enter(device: str, backend: str = "pulse") -> np.ndarray:
     return np.concatenate(blocks) if blocks else np.zeros(0, dtype=np.float32)
 
 
-def record_while_held(device: str) -> np.ndarray:
-    """--pi mode's trigger: record from ``device`` (an ALSA device string -
-    see config.PI_MIC_DEVICE) for as long as gamepad.TALK_BUTTON stays
-    held, starting when it's first pressed and stopping on release - the
-    gamepad equivalent of record_until_enter(), for kids to use without a
-    keyboard.
+def record_while_held(device: str, backend: str = "pulse") -> np.ndarray:
+    """A gamepad-triggered recording: record from ``device`` for as long as
+    gamepad.TALK_BUTTON stays held, starting when it's first pressed and
+    stopping on release - the gamepad equivalent of record_until_enter(),
+    for talking to the unicorn without a keyboard.
+
+    ``backend`` is "pulse" (default, for --gamepad on a normal laptop) or
+    "alsa" (--pi mode, where ``device`` is config.PI_MIC_DEVICE) - see
+    audio.AudioStream.
     """
-    import gamepad  # Local: gamepad.py imports pygame, only installed on the Pi
-    # (apt's python3-pygame, via the venv's --system-site-packages) - never on a
-    # laptop, where --pi mode (and this function) is never actually used.
+    import gamepad  # Local: gamepad.py imports pygame, not always installed -
+    # see requirements.txt's own comment on the two ways to get it.
 
     print("Waiting for the talk button to be pressed...")
     while not gamepad.talk_button_held():
@@ -175,7 +177,7 @@ def record_while_held(device: str) -> np.ndarray:
     print("Recording... (release the button to stop)")
 
     blocks: list[np.ndarray] = []
-    with audio.AudioStream(device=device, backend="alsa") as stream:
+    with audio.AudioStream(device=device, backend=backend) as stream:
         while gamepad.talk_button_held():
             try:
                 blocks.append(stream.read_block(timeout=0.1))
@@ -429,6 +431,7 @@ def run_conversation(
     dry_run: bool,
     pi: bool = False,
     pi_keyboard: bool = False,
+    gamepad_trigger: bool = False,
 ) -> None:
     """Loop: push-to-talk record -> transcribe -> Claude reply -> speak,
     until interrupted.
@@ -445,6 +448,11 @@ def run_conversation(
     Enter, while keeping everything else about --pi mode (ALSA audio, no
     _SinkKeepAlive) - for debugging the Pi's audio/transcription/Gemini
     path independently of the gamepad, without needing it at all.
+
+    ``gamepad_trigger`` (only meaningful without ``pi``, which already has
+    its own gamepad path above) swaps Enter for a held gamepad button on
+    the normal laptop flow instead - PulseAudio/``device``/_SinkKeepAlive
+    all still apply unchanged; only the recording trigger itself changes.
     """
     layout = load_layout()
     ip = controller_ip or layout.controller_ip
@@ -452,11 +460,12 @@ def run_conversation(
     print(f"Target: {ip} (DDP)" if not dry_run else "Dry run: not sending DDP packets")
     print(f"Colors: {'official show colors' if use_official_colors else 'hand-picked (config.BAND_CONFIG)'}")
 
-    if pi and (not pi_keyboard):
+    uses_gamepad = (pi and (not pi_keyboard)) or gamepad_trigger
+    if uses_gamepad:
         import gamepad  # Local - see record_while_held()'s own comment on this.
 
         if not gamepad.setup():
-            raise RuntimeError("--pi mode requires a USB gamepad, but none was detected.")
+            raise RuntimeError("--pi/--gamepad requires a USB gamepad, but none was detected.")
         print(f"Gamepad connected - hold button {gamepad.TALK_BUTTON} to talk.")
 
     client = genai.Client()
@@ -474,10 +483,13 @@ def run_conversation(
 
     def _one_turn() -> None:
         if pi and (not pi_keyboard):
-            samples = record_while_held(config.PI_MIC_DEVICE)
+            samples = record_while_held(config.PI_MIC_DEVICE, backend="alsa")
         elif pi:
             input("\nPress Enter, then speak to the unicorn...")
             samples = record_until_enter(config.PI_MIC_DEVICE, backend="alsa")
+        elif gamepad_trigger:
+            assert device is not None  # Guaranteed by main()'s own validation.
+            samples = record_while_held(device)
         else:
             assert device is not None  # Guaranteed by main()'s own validation.
             input("\nPress Enter, then speak to the unicorn...")
@@ -690,6 +702,15 @@ def main() -> None:
         "everything else about --pi mode (ALSA audio) - for debugging the "
         "Pi's audio/transcription/Gemini path independently of the gamepad.",
     )
+    parser.add_argument(
+        "--gamepad",
+        action="store_true",
+        help="On the normal laptop flow (no --pi), swap pressing Enter for a held "
+        "USB gamepad button (see gamepad.py) - everything else (PulseAudio --device, "
+        "playback) stays the same. Requires `pip install pygame-ce` in this "
+        "project's venv (see requirements.txt). Ignored with --pi, which already "
+        "has its own gamepad trigger unless --pi-keyboard is also given.",
+    )
     args = parser.parse_args()
 
     if args.list_devices:
@@ -734,6 +755,7 @@ def main() -> None:
         dry_run=args.dry_run,
         pi=args.pi,
         pi_keyboard=args.pi_keyboard,
+        gamepad_trigger=args.gamepad,
     )
 
 
