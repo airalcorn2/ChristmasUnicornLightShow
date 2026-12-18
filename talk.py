@@ -524,6 +524,23 @@ def run_conversation(
                     # doesn't have this: there's a person at the terminal who
                     # can see and fix a real error, so it's left to crash.
                     print(f"(turn failed: {e} - try again)")
+                    try:
+                        # A kid holding the gamepad button has no screen to
+                        # read the line above - say something out loud
+                        # instead of going silent, so they know to try
+                        # again rather than assuming the unicorn just
+                        # isn't listening.
+                        fallback_speech = voice.synthesize(random.choice(config.TURN_FAILED_REPLIES))
+                        play_speech(
+                            fallback_speech, layout, sender, brightness, blink, band_config, config.PI_SPEAKER_DEVICE
+                        )
+                    except Exception as fallback_error:
+                        # The fallback reply uses the same TTS/speaker path
+                        # that may have just failed (e.g., an ElevenLabs
+                        # outage) - if it fails too, fall back to silent
+                        # printing rather than letting this crash the loop,
+                        # same reasoning as the outer except above.
+                        print(f"(fallback reply also failed: {fallback_error})")
         else:
             with _SinkKeepAlive():
                 while True:

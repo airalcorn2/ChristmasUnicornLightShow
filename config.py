@@ -192,6 +192,22 @@ GEMINI_MAX_OUTPUT_TOKENS: int = 300
 """Caps response length - also keeps replies short enough to feel like a
 quick remark rather than a monologue through the mouth animation."""
 
+TURN_FAILED_REPLIES: tuple[str, ...] = (
+    "Ooh, my magic fizzled for a second there! Can you ask me that again?",
+    "Hmm, that one got lost in the snow somewhere. One more time, please?",
+    "My horn's antenna is feeling a little foggy - try asking me again?",
+    "Oops, a snowflake must have landed right on my brain! Go ahead and ask again.",
+    "Sorry, I got a little tongue-tied in there. Can you say that one more time?",
+)
+"""Spoken aloud, instead of silence, whenever a turn fails for any reason
+(a blocked/empty Gemini reply, a transient API error, a bad transcription,
+etc.) in --pi mode - see talk.py's run_conversation()'s own except handler.
+Without this, a kid holding the gamepad button with no screen to read the
+printed error has no indication anything went wrong at all - it would
+just look like the unicorn is ignoring them. The non-pi path doesn't need
+this: there's a person at the terminal who can see the printed error
+directly."""
+
 EFFECT_NAMES: tuple[str, ...] = ("sparkle", "rainbow", "glow", "flash", "color")
 """The only light-effect names Gemini is allowed to invoke (see
 UNICORN_SYSTEM_PROMPT and talk.py's effect_color()) - a closed vocabulary,
