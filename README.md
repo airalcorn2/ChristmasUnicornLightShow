@@ -294,9 +294,9 @@ A two-team Christmas trivia game, separate from everything above: it's phone-dri
 Questions come from a [public Jeopardy! clue dataset](https://github.com/jwolle1/jeopardy_clue_dataset) (its own maintainer prefers not to credit where the clues were sourced from), filtered down to Christmas/holiday-adjacent categories and voice-cached ahead of time by `trivia_data.py` - run that once before a party:
 
 ```bash
-.venv/bin/python trivia_data.py              # the real thing: downloads, filters, samples, and voice-caches
-.venv/bin/python trivia_data.py --skip-audio # just (re)write trivia/christmas_clues.json, no ElevenLabs calls - for tuning the keyword filter
-.venv/bin/python trivia_data.py --batch 1     # a whole new set of questions for another night (never shares a clue with batch 0)
+python trivia_data.py              # the real thing: downloads, filters, samples, and voice-caches
+python trivia_data.py --skip-audio # just (re)write trivia/christmas_clues.json, no ElevenLabs calls - for tuning the keyword filter
+python trivia_data.py --batch 1     # a whole new set of questions for another night (never shares a clue with batch 0)
 ```
 
 It never runs during a live round. One extra dependency beyond the core project's for QR code generation: `qrcode` (already in `requirements.txt`).
@@ -306,7 +306,7 @@ It never runs during a live round. One extra dependency beyond the core project'
 For a kids' crowd, run `trivia_kids.py` instead:
 
 ```bash
-.venv/bin/python trivia_kids.py
+python trivia_kids.py
 ```
 
 Rather than filtering the Jeopardy dataset, this generates original Christmas/holiday trivia with Gemini, aimed at roughly ages 6-10 and kept to family-friendly topics (Santa, reindeer, presents, snowmen, cookies, classic Christmas movies) rather than anything genuinely scary or inappropriate.
@@ -316,7 +316,7 @@ Pass `--count` to change how many questions it generates (24 by default, split e
 There's no `excluded_ids.json`-style review step here - these questions aren't pulled from a vetted dataset, they're freshly invented each run, so give `trivia/christmas_clues.json` a skim for accuracy and appropriateness before the party rather than assuming it's already been checked.
 There's also no `--batch` equivalent: just re-run the script for an entirely new set, since nothing here is seeded for reproducibility.
 
-Host a round with `.venv/bin/python trivia_game.py` (`--dry-run` to test the web/game flow without the real controller, `--pi` to run directly on the Raspberry Pi with ALSA audio, `--official-colors` to use the real show's own colors - same flags/conventions as `talk.py`/`equalizer.py`). It prints two addresses: a **group** screen (put this on a TV or other shared display) that opens on the game's title and a QR code per team, then switches to a live scoreboard and the current question once the round starts; and a **team** page per team, reached by scanning that team's QR code, where that team submits answers on their own phones.
+Host a round with `python trivia_game.py` (`--dry-run` to test the web/game flow without the real controller, `--pi` to run directly on the Raspberry Pi with ALSA audio, `--official-colors` to use the real show's own colors - same flags/conventions as `talk.py`/`equalizer.py`). It prints two addresses: a **group** screen (put this on a TV or other shared display) that opens on the game's title and a QR code per team, then switches to a live scoreboard and the current question once the round starts; and a **team** page per team, reached by scanning that team's QR code, where that team submits answers on their own phones.
 
 Play alternates strictly between the two teams each question - whichever team held a question, the other team holds the next one, regardless of who scored - with one twist: if the team up misses (or the clock runs out), the other team gets a one-time steal attempt at the same question before play moves on. Answers are free text - just the answer itself, not phrased as a question - graded live by Gemini rather than a human judge or a local heuristic; the same call also writes the Unicorn's in-character reaction, a gentle tease for a wrong answer or warm celebration for a right one, naming the visitors' actual answer and/or the correct one rather than reacting generically - and may use this project's own light-effect tags (see [Talking to the Unicorn](#talking-to-the-unicorn)), which fire for real through `talk.play_speech()` exactly as they do in normal conversation. Unlike every other mode in this project, that live grading means trivia genuinely needs network access during play, not just to prepare beforehand.
 
@@ -331,9 +331,9 @@ Unlike `cauldron`'s three rotating witch personas, this project has exactly one 
 Two stages, since the first is slow (mostly Demucs) and only needs to run once per song:
 
 ```
-.venv/bin/python song.py prep songs/jingle_bells.mp3           # one-time, slow: Demucs + Rhubarb, writes the cache
-.venv/bin/python song.py play songs/jingle_bells.mp3           # the real thing: sends DDP, plays the song aloud
-.venv/bin/python song.py play songs/jingle_bells.mp3 --dry-run # print levels instead of sending DDP - song still plays aloud
+python song.py prep songs/jingle_bells.mp3           # one-time, slow: Demucs + Rhubarb, writes the cache
+python song.py play songs/jingle_bells.mp3           # the real thing: sends DDP, plays the song aloud
+python song.py play songs/jingle_bells.mp3 --dry-run # print levels instead of sending DDP - song still plays aloud
 ```
 
 `prep` writes a cache file (`<song>.show.json`) next to the song; `play` reads that cache, plays the song's own original audio aloud, and streams DDP frames built from it. `play` takes the same `--controller-ip`/`--brightness`/`--official-colors`/`--pi` flags as `equalizer.py`.
