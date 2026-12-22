@@ -354,13 +354,21 @@ mouth prop."""
 # --- song.py: mouth/lights driven by a pre-recorded song, not live audio or
 # ElevenLabs alignment ---
 
-RHUBARB_PATH: str = "rhubarb"
+RHUBARB_PATH: str = str(Path.home() / ".local/share/rhubarb-lip-sync/rhubarb")
 """Path to the Rhubarb Lip Sync binary (song.py's acoustic-only mouth-shape
 classifier - see its own module docstring). Not packaged for Fedora/apt;
 download the prebuilt Linux release from
 https://github.com/DanielSWolf/rhubarb-lip-sync/releases (confirmed working:
-v1.14.0, Rhubarb-Lip-Sync-1.14.0-Linux.zip) and either put the extracted
-`rhubarb` binary on PATH, or point this constant at its exact location."""
+v1.14.0, Rhubarb-Lip-Sync-1.14.0-Linux.zip) and extract the *whole* release
+directory somewhere permanent - confirmed live: even the no-transcript
+`phonetic` recognizer still shells out to PocketSphinx under the hood for
+raw acoustic phoneme detection, and needs its `res/sphinx/` resource files
+to be sitting right next to the binary (resolved relative to wherever the
+binary itself actually lives, not the working directory) - copying just
+the `rhubarb` executable by itself fails confusingly instead of just
+working. This default assumes the release was extracted to
+`~/.local/share/rhubarb-lip-sync/` (its own folder, as the zip itself
+unpacks it); override if yours lives elsewhere."""
 
 DEMUCS_MODEL: str = "htdemucs"
 """Demucs model used to split a song into isolated vocal/instrumental stems
