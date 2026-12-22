@@ -326,14 +326,14 @@ Unlike `cauldron`'s three rotating witch personas, this project has exactly one 
 
 ## Song Mode
 
-`song.py` is a third, separate mode from the equalizer and `talk.py`: the unicorn "sings along" to a pre-recorded song, both mouthing along and reacting to the music with its lights, rather than reacting to live audio or speaking its own ElevenLabs-synthesized replies.
+`song.py` is a third, separate mode from the equalizer and `talk.py`: the unicorn "sings along" to a pre-recorded song, mouthing along to the real vocal and performing hand-placed light flourishes at chosen moments, rather than reacting to live audio or speaking its own ElevenLabs-synthesized replies.
 
 Two stages, since the first is slow (mostly Demucs) and only needs to run once per song:
 
 ```
 python song.py prep songs/jingle_bells.mp3           # one-time, slow: Demucs + Rhubarb, writes the cache
 python song.py play songs/jingle_bells.mp3           # the real thing: sends DDP, plays the song aloud
-python song.py play songs/jingle_bells.mp3 --dry-run # print levels instead of sending DDP - song still plays aloud
+python song.py play songs/jingle_bells.mp3 --dry-run # print mouth/eye/effect state instead of sending DDP - song still plays aloud
 ```
 
 `prep` writes a cache file (`<song>.show.json`) next to the song; `play` reads that cache, plays the song's own original audio aloud, and streams DDP frames built from it. `play` takes the same `--controller-ip`/`--brightness`/`--official-colors`/`--pi` flags as `equalizer.py`.
@@ -344,7 +344,17 @@ python song.py play songs/jingle_bells.mp3 --dry-run # print levels instead of s
 
 **Running that classifier on the full song mix doesn't work - confirmed, not guessed.** Directly comparing Rhubarb's output on a real 1947 recording's full mix against the same recording with vocals isolated first (via [Demucs](https://github.com/facebookresearch/demucs), `pip install demucs` - pure local inference, no API key) showed the full mix reading "mouth open" 40-100%+ of the time during a purely instrumental intro with *no singing at all*, while the isolated vocal stayed silent there as it should - the same dramatic gap recurred at every instrumental break in the song. Vocal isolation isn't optional polish here; without it, the mouth visibly flaps along with sleigh bells and horns, not singing.
 
-`prep` runs Demucs' two-stem separation (`config.DEMUCS_MODEL`, default `htdemucs`) to get isolated vocal/instrumental stems, runs Rhubarb on the vocal stem for the mouth timeline, and separately runs the exact same `audio.BandAnalyzer`/`config.BAND_CONFIG` analysis `equalizer.py` uses on live audio - but on the *instrumental* stem specifically, offline over the whole file at once, so body-light levels react to the music without the vocal stem's own energy skewing them. `play` is deliberately lightweight (just reads the cache, plays audio, sends DDP) so it can run on either the laptop or the Pi; Demucs/Rhubarb are laptop-only `prep`-stage dependencies, never needed on the Pi.
+`prep` runs Demucs' two-stem separation (`config.DEMUCS_MODEL`, default `htdemucs`) to isolate the vocal stem, then runs Rhubarb on it for the mouth timeline. `play` is deliberately lightweight (just reads the cache, plays audio, sends DDP) so it can run on either the laptop or the Pi; Demucs/Rhubarb are laptop-only `prep`-stage dependencies, never needed on the Pi.
+
+**Light flourishes are hand-cued, not audio-reactive** - the same choice `talk.py` already makes for Gemini's own live bracket tags, reusing `talk.build_talk_frame()` directly: every body part sits at its own plain color (`--official-colors` or the hand-picked ones) the whole song, and a flourish only happens where one's actually been placed. `prep` reads `<song>.cues.txt` (next to the song) if present - one light cue per line, hand-timed by ear against the song:
+
+```
+# start  end    effect    target   [color]
+24.0     30.0   sparkle   Horn
+60.0     66.0   rainbow   all
+```
+
+`effect`/`target`/`color` are the exact same `config.EFFECT_NAMES`/`EFFECT_TARGETS`/`EFFECT_COLOR_PALETTE` vocabulary as Gemini's own `[sparkle:Horn]...[/sparkle]`-style tags (see [Talking to the Unicorn](#talking-to-the-unicorn)) - `prep` validates every line against them and fails loudly, naming the bad line, rather than silently dropping a typo'd cue. No cue file at all just means no flourishes for that song.
 
 ## Notes
 
