@@ -350,3 +350,19 @@ reply before this existed, ElevenLabs' own inter-word gaps ran ~35-80ms
 (ordinary connected-speech co-articulation, not an actual pause), producing
 ~6 open/close toggles per second - visibly too fast/flickery for a physical
 mouth prop."""
+
+# --- song.py: mouth/lights driven by a pre-recorded song, not live audio or
+# ElevenLabs alignment ---
+
+RHUBARB_PATH: str = "rhubarb"
+"""Path to the Rhubarb Lip Sync binary (song.py's acoustic-only mouth-shape
+classifier - see its own module docstring). Not packaged for Fedora/apt;
+download the prebuilt Linux release from
+https://github.com/DanielSWolf/rhubarb-lip-sync/releases (confirmed working:
+v1.14.0, Rhubarb-Lip-Sync-1.14.0-Linux.zip) and either put the extracted
+`rhubarb` binary on PATH, or point this constant at its exact location."""
+
+DEMUCS_MODEL: str = "htdemucs"
+"""Demucs model used to split a song into isolated vocal/instrumental stems
+(song.py's _run_demucs()) - htdemucs is Demucs' own default pretrained
+model; no reason found yet to use a different one."""

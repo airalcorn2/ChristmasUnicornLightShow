@@ -22,3 +22,17 @@ qrcode
 # from source via pip on a Pi is slow and unnecessary) and create that
 # machine's venv with `--system-site-packages` so it can see the apt copy -
 # same convention cauldron uses on this same device.
+
+# song.py's `prep` stage (NOT its `play` stage - see README's Song Mode
+# section) needs two more things, both laptop-only (heavy/local-inference,
+# never needed on the Pi, which only ever runs `play` against prep's cached
+# output):
+#
+# - `pip install demucs` into this venv - pure local inference (pulls in
+#   torch/torchaudio), no network calls or API key needed at runtime.
+# - The Rhubarb Lip Sync binary - not packaged for Fedora/apt. Download the
+#   prebuilt Linux release from
+#   https://github.com/DanielSWolf/rhubarb-lip-sync/releases (confirmed
+#   working: v1.14.0, Rhubarb-Lip-Sync-1.14.0-Linux.zip), extract it, and
+#   either put the `rhubarb` binary on PATH or point config.RHUBARB_PATH at
+#   its exact location.

@@ -2,3 +2,5 @@
 __pycache__/
 test_fixture.json
 trivia/
+songs/
+*.show.json

@@ -20,6 +20,7 @@ Pixel frames are sent straight to the Genius Pixel 16 controller over DDP, bypas
   - [Running Without a Laptop (`--pi`)](#running-without-a-laptop---pi)
 - [Trivia](#trivia)
   - [A Kid-Friendly Question Bank](#a-kid-friendly-question-bank)
+- [Song Mode](#song-mode)
 - [Notes](#notes)
 
 ## Bands
@@ -85,6 +86,7 @@ Each module also runs directly for its own bench test, independent of the others
 | `trivia_lights.py` | Non-speech light animations for trivia (idle "thinking" rainbow, outcome flashes, round-winner flourish), built on `talk.build_talk_frame()` | - |
 | `trivia_web.py` | Generic aiohttp/WebSocket server for trivia's group screen + per-team phone pages | `python3 trivia_web.py` |
 | `trivia_game.py` | The trivia game itself: rules, Gemini judging, and orchestration - see [Trivia](#trivia) | `python3 trivia_game.py --dry-run` |
+| `song.py` | Mouth/lights driven by a pre-recorded song (Demucs vocal isolation, Rhubarb mouth-shape classification) instead of live audio or speech - see [Song Mode](#song-mode) | `python3 song.py play <song> --dry-run` |
 
 ## Setup
 
@@ -321,6 +323,28 @@ Play alternates strictly between the two teams each question - whichever team he
 A tied score once the question pool runs out goes to sudden death: a single numeric question from `trivia_tiebreakers.py` (50 hand-researched, individually-sourced facts, e.g., "how many reindeer pulled Santa's sleigh in the original 1823 poem?") that both teams guess at once - whichever guess lands closer wins outright, with a genuine coin flip if neither guess parses as a number or both land exactly as close. The round closes with a short recap line, written live by Gemini to reference how that specific game actually went (the final score, a category someone dominated, whether a steal or the tiebreaker settled it), not a generic "good game" line.
 
 Unlike `cauldron`'s three rotating witch personas, this project has exactly one ElevenLabs voice, so every line - clue reads, judging banter, the tiebreaker, the closing recap - is the same Christmas Unicorn persona throughout. See `trivia_game.py`'s own module docstring for the exact rules and the asyncio/lighting architecture (notably: only one thing may ever send DDP frames at a time, so `trivia_lights.py`'s idle animation is explicitly stopped before every spoken line and restarted only once it finishes).
+
+## Song Mode
+
+`song.py` is a third, separate mode from the equalizer and `talk.py`: the unicorn "sings along" to a pre-recorded song, both mouthing along and reacting to the music with its lights, rather than reacting to live audio or speaking its own ElevenLabs-synthesized replies.
+
+Two stages, since the first is slow (mostly Demucs) and only needs to run once per song:
+
+```bash
+.venv/bin/python song.py prep songs/jingle_bells.mp3     # one-time, slow
+.venv/bin/python song.py play songs/jingle_bells.mp3     # fast, repeatable
+.venv/bin/python song.py play songs/jingle_bells.mp3 --dry-run   # song still plays aloud
+```
+
+`prep` writes a cache file (`<song>.show.json`) next to the song; `play` reads that cache, plays the song's own original audio aloud, and streams DDP frames built from it. `play` takes the same `--controller-ip`/`--brightness`/`--official-colors`/`--pi` flags as `equalizer.py`.
+
+**Why not just feed the song straight into the live-audio equalizer?** Two separate problems, both confirmed directly rather than assumed:
+
+1. **The mouth isn't driven by words at all - deliberately** (matching how `talk.py`'s own mouth-sync has never needed to know what's being said, just where M/B/P sounds fall). With only two physical mouth shapes, there's no need for lyrics, a transcript, or forced alignment to real words - what's actually needed is a frame-by-frame open/closed *classifier* grounded in the real acoustic signal. [Rhubarb Lip Sync](https://github.com/DanielSWolf/rhubarb-lip-sync) (not packaged for Fedora/apt - download the Linux release and put the `rhubarb` binary on PATH, or set `config.RHUBARB_PATH`) does exactly this: its `phonetic` recognizer classifies mouth shape moment-by-moment straight from audio, no transcript needed. Its shape vocabulary (`A`-`H`, `X`) collapses to this project's two shapes the same way `voice.py` already does for ElevenLabs-aligned speech: closed only for `{A, X}` (lips together for P/B/M, or idle/silence) - every other shape, vowel or consonant, is open.
+
+2. **Running that classifier on the full song mix doesn't work - confirmed, not guessed.** Directly comparing Rhubarb's output on a real 1947 recording's full mix against the same recording with vocals isolated first (via [Demucs](https://github.com/facebookresearch/demucs), `pip install demucs` - pure local inference, no API key) showed the full mix reading "mouth open" 40-100%+ of the time during a purely instrumental intro with *no singing at all*, while the isolated vocal stayed silent there as it should - the same dramatic gap recurred at every instrumental break in the song. Vocal isolation isn't optional polish here; without it, the mouth visibly flaps along with sleigh bells and horns, not singing.
+
+`prep` runs Demucs' two-stem separation (`config.DEMUCS_MODEL`, default `htdemucs`) to get isolated vocal/instrumental stems, runs Rhubarb on the vocal stem for the mouth timeline, and separately runs the exact same `audio.BandAnalyzer`/`config.BAND_CONFIG` analysis `equalizer.py` uses on live audio - but on the *instrumental* stem specifically, offline over the whole file at once, so body-light levels react to the music without the vocal stem's own energy skewing them. `play` is deliberately lightweight (just reads the cache, plays audio, sends DDP) so it can run on either the laptop or the Pi; Demucs/Rhubarb are laptop-only `prep`-stage dependencies, never needed on the Pi.
 
 ## Notes
 
